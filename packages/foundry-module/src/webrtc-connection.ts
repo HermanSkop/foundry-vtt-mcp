@@ -1,4 +1,4 @@
-import { MODULE_ID, CONNECTION_STATES } from './constants.js';
+import { MODULE_ID, CONNECTION_STATES, PORTS, WEBRTC_CONFIG } from './constants.js';
 
 export interface WebRTCConfig {
   serverHost: string;
@@ -39,9 +39,9 @@ export class WebRTCConnection {
       });
 
       // Step 2: Create data channel
-      this.dataChannel = this.peerConnection.createDataChannel('foundry-mcp', {
-        ordered: true,
-        maxRetransmits: 10
+      this.dataChannel = this.peerConnection.createDataChannel(WEBRTC_CONFIG.DATA_CHANNEL.NAME, {
+        ordered: WEBRTC_CONFIG.DATA_CHANNEL.ORDERED,
+        maxRetransmits: WEBRTC_CONFIG.DATA_CHANNEL.MAX_RETRANSMITS
       });
 
       this.setupDataChannelHandlers();
@@ -135,14 +135,13 @@ export class WebRTCConnection {
   }
 
   private async sendSignalingOffer(offer: RTCSessionDescriptionInit): Promise<void> {
-    // Use HTTP POST for signaling to dedicated WebRTC signaling port (31416)
+    // Use HTTP POST for signaling to dedicated WebRTC signaling port
     // For HTTPS pages, browsers allow HTTP POST to localhost (security exception)
     // The MCP server must be running on the same machine as the browser
     const isHttps = window.location.protocol === 'https:';
     const signalingHost = isHttps ? 'localhost' : this.config.serverHost;
     const protocol = 'http'; // Always http:// - localhost exception allows this from HTTPS
-    const WEBRTC_SIGNALING_PORT = 31416; // Dedicated port for WebRTC signaling
-    const httpUrl = `${protocol}://${signalingHost}:${WEBRTC_SIGNALING_PORT}/webrtc-offer`;
+    const httpUrl = `${protocol}://${signalingHost}:${PORTS.WEBRTC_SIGNALING}/webrtc-offer`;
 
     this.log(`Sending WebRTC offer via HTTP POST: ${httpUrl} (HTTPS page: ${isHttps})`);
 

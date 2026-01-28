@@ -1,48 +1,57 @@
 // Campaign Dashboard Interactive Hooks
 // Implements clickable status toggles using Foundry's native hook system
 
-export class CampaignHooks {
-  private isRegistered: boolean = false;
+import type { ICampaignHooks } from './core/interfaces.js';
 
-  constructor(_bridge: any) {
+export class CampaignHooks implements ICampaignHooks {
+  private hookIds: Map<string, number> = new Map();
+
+  constructor(_bridge?: any) {
     // Bridge not needed for direct Foundry flag approach
+    // Parameter kept optional for backwards compatibility
   }
 
   /**
    * Register campaign dashboard hooks
+   * Stores hook IDs for proper cleanup to prevent memory leaks
    */
   register(): void {
-    if (this.isRegistered) return;
-
+    if (this.hookIds.size > 0) return; // Already registered
 
     // Try multiple potential hook names for different Foundry versions
     const hookNames = [
       'renderJournalTextPageSheet',
-      'renderJournalPageSheet', 
+      'renderJournalPageSheet',
       'renderJournalSheet',
       'renderJournalEntryPageSheet',
       'renderApplication'
     ];
 
     hookNames.forEach(hookName => {
-      Hooks.on(hookName, (app: any, html: any, data: any) => {
+      const hookId = Hooks.on(hookName, (app: any, html: any, data: any) => {
         this.onRenderJournalSheet(app, html, data);
       });
+      this.hookIds.set(hookName, hookId);
     });
-    
-    this.isRegistered = true;
   }
 
   /**
    * Unregister hooks (cleanup)
+   * Properly removes all registered hooks to prevent memory leaks
    */
   unregister(): void {
-    if (!this.isRegistered) return;
+    for (const [hookName, hookId] of this.hookIds.entries()) {
+      Hooks.off(hookName, hookId);
+    }
+    this.hookIds.clear();
+  }
 
-    // Note: Foundry VTT doesn't have Hooks.off, so we just mark as unregistered
-    // The hooks will be cleaned up when the module is disabled
-    
-    this.isRegistered = false;
+  /**
+   * Cleanup method for IDisposable interface
+   * Alias for unregister()
+   */
+  cleanup(): void {
+    this.unregister();
   }
 
   /**

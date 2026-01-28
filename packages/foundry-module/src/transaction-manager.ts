@@ -27,7 +27,7 @@ export class TransactionManager {
    * Start a new transaction
    */
   startTransaction(description: string): string {
-    const transactionId = foundry.utils.randomID();
+    const transactionId = (foundry.utils as any).randomID();
     const transaction: Transaction = {
       id: transactionId,
       timestamp: new Date(),

@@ -1,9 +1,10 @@
 import { MODULE_ID } from './constants.js';
+import type { IComfyUIManager } from './core/interfaces.js';
 
 /**
  * ComfyUI Service Manager - adapted from working foundry-mcp-mapgen implementation
  */
-export class ComfyUIManager {
+export class ComfyUIManager implements IComfyUIManager {
   private serviceStatus: string = 'unknown';
   private isStarting: boolean = false;
 

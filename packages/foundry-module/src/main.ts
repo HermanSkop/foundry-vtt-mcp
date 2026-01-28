@@ -1,15 +1,29 @@
-import { MODULE_ID } from './constants.js';
+import { MODULE_ID, LIMITS, INTERVALS } from './constants.js';
 import { SocketBridge } from './socket-bridge.js';
 import { QueryHandlers } from './queries.js';
 import { ModuleSettings } from './settings.js';
 import { CampaignHooks } from './campaign-hooks.js';
 import { ComfyUIManager } from './comfyui-manager.js';
+import { FoundryDataAccess } from './data-access.js';
+import { DMAssistantApp } from './view/DMAssistantApp.js';
+import { Logger } from './logger.js';
+import { sanitizeWorldId } from './utils/PathSecurity.js';
+import { Container } from './core/Container.js';
+import { TOKENS } from './core/tokens.js';
+import { PermissionService } from './services/PermissionService.js';
+import { CreatureIndexService } from './services/CreatureIndexService.js';
+import { JournalService } from './services/JournalService.js';
+import { ActorService } from './services/ActorService.js';
+import type { BridgeStatus } from './types/bridge.js';
+import { ErrorHandler } from './core/ErrorHandler.js';
+import './styles/dm-ai-assistant.scss';
 // Connection control now handled through settings menu
 
 /**
  * Main Foundry MCP Bridge Module Class
  */
 class FoundryMCPBridge {
+  private container: Container;
   private settings: ModuleSettings;
   private queryHandlers: QueryHandlers;
   private campaignHooks: CampaignHooks;
@@ -19,12 +33,92 @@ class FoundryMCPBridge {
   private heartbeatInterval: number | null = null;
   private lastActivity: Date = new Date();
   private isConnecting = false;
+  private assistantApp: DMAssistantApp | null = null;
 
   constructor() {
-    this.settings = new ModuleSettings();
-    this.queryHandlers = new QueryHandlers();
-    this.campaignHooks = new CampaignHooks(this);
-    this.comfyuiManager = new ComfyUIManager();
+    // Initialize DI Container
+    this.container = new Container();
+    this.setupContainer();
+
+    // Resolve services from container
+    this.settings = this.container.resolve<ModuleSettings>(TOKENS.SettingsService);
+    this.comfyuiManager = this.container.resolve<ComfyUIManager>(TOKENS.ComfyUIManager);
+    this.campaignHooks = this.container.resolve<CampaignHooks>(TOKENS.CampaignHooks);
+    this.queryHandlers = this.container.resolve<QueryHandlers>(TOKENS.QueryHandlers);
+  }
+
+  /**
+   * Setup Dependency Injection Container
+   * Register all services with their dependencies
+   */
+  private setupContainer(): void {
+    // Register singleton services
+    this.container.registerSingleton(
+      TOKENS.SettingsService,
+      () => new ModuleSettings(),
+      'SettingsService'
+    );
+
+    // Register extracted services (Phase 2 & 3) - register before services that depend on them
+    this.container.registerSingleton(
+      TOKENS.PermissionService,
+      () => new PermissionService(),
+      'PermissionService'
+    );
+
+    this.container.registerSingleton(
+      TOKENS.CreatureIndexService,
+      () => new CreatureIndexService(),
+      'CreatureIndexService'
+    );
+
+    this.container.registerSingleton(
+      TOKENS.JournalService,
+      () => new JournalService(),
+      'JournalService'
+    );
+
+    this.container.registerSingleton(
+      TOKENS.ActorService,
+      () => new ActorService(),
+      'ActorService'
+    );
+
+    // DataAccessService depends on CreatureIndexService, JournalService, and ActorService
+    this.container.registerSingleton(
+      TOKENS.DataAccessService,
+      () => {
+        const creatureIndex = this.container.resolve<CreatureIndexService>(TOKENS.CreatureIndexService);
+        const journal = this.container.resolve<JournalService>(TOKENS.JournalService);
+        const actor = this.container.resolve<ActorService>(TOKENS.ActorService);
+        return new FoundryDataAccess(creatureIndex, journal, actor);
+      },
+      'DataAccessService'
+    );
+
+    this.container.registerSingleton(
+      TOKENS.ComfyUIManager,
+      () => new ComfyUIManager(),
+      'ComfyUIManager'
+    );
+
+    this.container.registerSingleton(
+      TOKENS.CampaignHooks,
+      () => new CampaignHooks(),
+      'CampaignHooks'
+    );
+
+    // QueryHandlers depends on DataAccessService, ComfyUIManager, and PermissionService
+    this.container.registerSingleton(
+      TOKENS.QueryHandlers,
+      () => {
+        const dataAccess = this.container.resolve<FoundryDataAccess>(TOKENS.DataAccessService);
+        const comfyui = this.container.resolve<ComfyUIManager>(TOKENS.ComfyUIManager);
+        const permissions = this.container.resolve<PermissionService>(TOKENS.PermissionService);
+        return new QueryHandlers(dataAccess, comfyui, permissions);
+      },
+      'QueryHandlers'
+    );
   }
 
   /**
@@ -39,25 +133,31 @@ class FoundryMCPBridge {
    */
   async initialize(): Promise<void> {
     try {
-      console.log(`[${MODULE_ID}] Initializing Foundry MCP Bridge...`);
+      Logger.log('🚀 Initializing Foundry MCP Bridge...');
 
       // Register module settings
       this.settings.registerSettings();
 
       // Register query handlers
       this.queryHandlers.registerHandlers();
-      
+
       // Register campaign hooks for interactive dashboards
       this.campaignHooks.register();
 
-      // Expose data access globally for settings UI
-      (window as any).foundryMCPBridge.dataAccess = this.queryHandlers.dataAccess;
+      // Store in Foundry module API instead of window pollution
+      const module = game.modules.get(MODULE_ID);
+      if (module) {
+        (module as any).api = {
+          mcpBridge: this,
+          dataAccess: this.queryHandlers.dataAccess
+        };
+      }
 
       this.isInitialized = true;
-      console.log(`[${MODULE_ID}] Module initialized successfully`);
+      Logger.success('Module initialized successfully!');
 
     } catch (error) {
-      console.error(`[${MODULE_ID}] Failed to initialize:`, error);
+      Logger.error('Failed to initialize:', error);
       ui.notifications.error('Failed to initialize Foundry MCP Bridge');
       throw error;
     }
@@ -87,7 +187,7 @@ class FoundryMCPBridge {
 
       // Auto-connect when enabled (always automatic)
       const enabled = this.settings.getSetting('enabled');
-      
+
       if (enabled) {
         await this.start();
       }
@@ -122,13 +222,14 @@ class FoundryMCPBridge {
       // Check if index file exists
       const indexFilename = 'enhanced-creature-index.json';
       try {
-        const browseResult = await (foundry as any).applications.apps.FilePicker.implementation.browse('data', `worlds/${game.world.id}`);
+        const worldId = sanitizeWorldId(game.world.id);
+        const browseResult = await (foundry as any).applications.apps.FilePicker.implementation.browse('data', `worlds/${worldId}`);
         const indexExists = browseResult.files.some((f: any) => f.endsWith(indexFilename));
-        
+
         if (!indexExists) {
           console.log(`[${MODULE_ID}] Enhanced creature index not found, building automatically for better UX...`);
           ui.notifications?.info('Building enhanced creature index for faster searches...');
-          
+
           // Trigger index build through data access
           if (this.queryHandlers?.dataAccess?.rebuildEnhancedCreatureIndex) {
             await this.queryHandlers.dataAccess.rebuildEnhancedCreatureIndex();
@@ -170,7 +271,7 @@ class FoundryMCPBridge {
       console.log(`[${MODULE_ID}] Starting MCP bridge...`);
 
       const config = this.settings.getBridgeConfig();
-      
+
       // Validate configuration
       const validation = this.settings.validateSettings();
       if (!validation.valid) {
@@ -178,7 +279,7 @@ class FoundryMCPBridge {
       }
 
       // Create and connect socket bridge
-      this.socketBridge = new SocketBridge(config);
+      this.socketBridge = new SocketBridge(config, this.queryHandlers);
       await this.socketBridge.connect();
 
       // Log connection details for debugging
@@ -191,10 +292,10 @@ class FoundryMCPBridge {
 
       // Update settings display with connection status
       this.settings.updateConnectionStatusDisplay(true, 17); // 17 MCP tools
-      
+
       // Start heartbeat monitoring if enabled
       this.startHeartbeat();
-      
+
       // Show connection notification based on user preference
       if (this.settings.getSetting('enableNotifications')) {
         ui.notifications.info('🔗 MCP Bridge connected successfully');
@@ -204,23 +305,23 @@ class FoundryMCPBridge {
     } catch (error) {
       // Log as warning instead of error for initial connection failures
       console.warn(`[${MODULE_ID}] Failed to start bridge:`, error);
-      
+
       // Show helpful message for GM users when MCP server isn't available
       if (this.isGMUser()) {
         const errorMessage = error instanceof Error ? error.message : String(error);
-        
+
         // Check if it's a connection refusal (MCP server not running)
         if (errorMessage.includes('ECONNREFUSED') || errorMessage.includes('connect ECONNREFUSED')) {
           // Only show this notification if it's been more than 30 seconds since last shown
           const lastShown = this.settings.getSetting('lastMCPServerNotification') as string;
           const now = new Date().getTime();
           const thirtySecondsAgo = now - (30 * 1000);
-          
+
           if (!lastShown || new Date(lastShown).getTime() < thirtySecondsAgo) {
             ui.notifications?.warn(
               'MCP Server not found. Install it from https://github.com/adambdooley/foundry-vtt-mcp'
             );
-            
+
             // Remember when we showed this notification
             this.settings.setSetting('lastMCPServerNotification', new Date().toISOString()).catch(() => {
               // Ignore settings save errors during startup
@@ -228,7 +329,7 @@ class FoundryMCPBridge {
           }
         }
       }
-      
+
       await this.settings.setSetting('lastConnectionState', 'error');
       throw error;
     } finally {
@@ -255,12 +356,12 @@ class FoundryMCPBridge {
       this.socketBridge = null;
 
       await this.settings.setSetting('lastConnectionState', 'disconnected');
-      
+
       // Update settings display with disconnected status
       this.settings.updateConnectionStatusDisplay(false, 0);
 
       console.log(`[${MODULE_ID}] Bridge stopped`);
-      
+
       // Show disconnection notification based on user preference
       if (this.settings.getSetting('enableNotifications')) {
         ui.notifications.info('MCP Bridge disconnected');
@@ -276,12 +377,12 @@ class FoundryMCPBridge {
    */
   async restart(): Promise<void> {
     console.log(`[${MODULE_ID}] Restarting bridge...`);
-    
+
     await this.stop();
-    
+
     // Small delay to ensure clean disconnect
     await new Promise(resolve => setTimeout(resolve, 1000));
-    
+
     if (this.settings.getSetting('enabled')) {
       await this.start();
     }
@@ -290,7 +391,7 @@ class FoundryMCPBridge {
   /**
    * Get current bridge status
    */
-  getStatus(): any {
+  getStatus(): BridgeStatus {
     return {
       initialized: this.isInitialized,
       enabled: this.settings.getSetting('enabled'),
@@ -310,13 +411,13 @@ class FoundryMCPBridge {
    */
   private startHeartbeat(): void {
     this.stopHeartbeat(); // Ensure no duplicate intervals
-    
+
     const interval = this.settings.getSetting('heartbeatInterval') * 1000; // Convert to milliseconds
-    
+
     this.heartbeatInterval = window.setInterval(async () => {
       await this.performHeartbeat();
     }, interval);
-    
+
     console.log(`[${MODULE_ID}] Heartbeat monitoring started (${interval}ms interval)`);
   }
 
@@ -341,7 +442,7 @@ class FoundryMCPBridge {
         // Only log once per disconnection to avoid spam
         if (this.lastActivity && new Date().getTime() - this.lastActivity.getTime() > 60000) {
           console.warn(`[${MODULE_ID}] Heartbeat: Connection lost`);
-          
+
           // Attempt auto-reconnection if enabled (with backoff)
           if (this.settings.getSetting('autoReconnectEnabled')) {
             console.log(`[${MODULE_ID}] Attempting auto-reconnection...`);
@@ -354,7 +455,7 @@ class FoundryMCPBridge {
       // Just update activity timestamp - no actual network ping needed
       // The socket bridge already handles connection state monitoring
       this.updateLastActivity();
-      
+
     } catch (error) {
       // Only attempt reconnect once per failure cycle
       if (this.settings.getSetting('autoReconnectEnabled')) {
@@ -389,6 +490,13 @@ class FoundryMCPBridge {
   }
 
   /**
+   * Get DI container (for debugging)
+   */
+  getContainer(): Container {
+    return this.container;
+  }
+
+  /**
    * Monitor ComfyUI startup and show status banners
    */
   async startComfyUIMonitoring(): Promise<void> {
@@ -406,8 +514,8 @@ class FoundryMCPBridge {
       ui.notifications?.info(`🔗 Starting AI Map Generation service... (Models loading, please wait)`);
 
       let attempts = 0;
-      const maxAttempts = 24; // 2 minutes with 5-second intervals
-      const checkInterval = 5000; // 5 seconds
+      const maxAttempts = LIMITS.COMFYUI_MAX_STARTUP_ATTEMPTS;
+      const checkInterval = INTERVALS.COMFYUI_STATUS_CHECK;
 
       const checkStatus = async (): Promise<void> => {
         try {
@@ -460,6 +568,26 @@ class FoundryMCPBridge {
    */
 
   /**
+   * Open the DM Assistant UI
+   */
+  openAssistant(): void {
+    Logger.log(`🤖 Opening DM Assistant for user: ${game.user?.name}`);
+    try {
+      if (!this.assistantApp) {
+        Logger.log('Creating new DMAssistantApp instance...');
+        this.assistantApp = new DMAssistantApp();
+        Logger.value('App instance', this.assistantApp);
+      }
+      Logger.log('Calling render(true)...');
+      this.assistantApp.render(true);
+      Logger.success('Render call completed!');
+    } catch (error) {
+      Logger.error('Error opening assistant:', error);
+      ui.notifications?.error(`Failed to open DM Assistant: ${error instanceof Error ? error.message : 'Unknown error'}`);
+    }
+  }
+
+  /**
    * Cleanup when module is disabled or world is closed
    */
   async cleanup(): Promise<void> {
@@ -467,8 +595,15 @@ class FoundryMCPBridge {
 
     await this.stop();
     this.queryHandlers.unregisterHandlers();
-    this.campaignHooks.unregister();
-    
+
+    if (this.assistantApp) {
+      await this.assistantApp.close();
+      this.assistantApp = null;
+    }
+
+    // Dispose all services via DI container (calls cleanup on each)
+    await this.container.disposeAll();
+
     console.log(`[${MODULE_ID}] Cleanup complete`);
   }
 
@@ -477,8 +612,10 @@ class FoundryMCPBridge {
 // Create global instance
 const foundryMCPBridge = new FoundryMCPBridge();
 
-// Make it available globally for settings callbacks
-(window as any).foundryMCPBridge = foundryMCPBridge;
+// Export accessor function for module API
+export function getMCPBridge(): FoundryMCPBridge | undefined {
+  return (game.modules.get(MODULE_ID) as any)?.api?.mcpBridge;
+}
 
 // Foundry VTT Hooks
 Hooks.once('init', async () => {
@@ -489,72 +626,111 @@ Hooks.once('init', async () => {
   }
 });
 
+Hooks.on('getSceneControlButtons', (controls: any) => {
+  Logger.debug('getSceneControlButtons hook fired');
+
+  const toolConfig = {
+    name: 'mcp-assistant',
+    title: 'Open DM Assistant',
+    icon: 'fa-solid fa-robot',
+    button: true,
+    visible: true,
+    onChange: () => {
+      Logger.log('🖱️ MCP Assistant button clicked!');
+      foundryMCPBridge.openAssistant();
+    }
+  };
+
+  // Foundry v13 API: controls is an object with named groups
+  if (!Array.isArray(controls)) {
+    // In v13, both controls and tools are objects
+    // Note: In v13, the control is named "tokens" (plural), not "token"
+    if (controls.tokens) {
+      // Tools in v13 are also an object, not an array
+      if (!controls.tokens.tools) {
+        controls.tokens.tools = {};
+      }
+      // Add as a property to the tools object
+      controls.tokens.tools['mcp-assistant'] = toolConfig;
+      Logger.success('Added MCP Assistant button to Token controls (Foundry v13)');
+    } else {
+      Logger.warn('Token controls not found in v13 - available controls:', Object.keys(controls));
+    }
+    return;
+  }
+
+  // Foundry v12 and earlier: controls is an array
+  if (Array.isArray(controls)) {
+    // Find token controls
+    const tokenControls = controls.find((c: any) => c.name === 'token');
+    if (tokenControls) {
+      if (!Array.isArray(tokenControls.tools)) {
+        tokenControls.tools = [];
+      }
+      tokenControls.tools.push(toolConfig);
+      Logger.success('Added MCP Assistant button to Token controls (Foundry v12)');
+    } else {
+      Logger.warn('Token controls not found in v12');
+    }
+  }
+});
+
+// Add a UI button to the header as an alternative way to open the assistant
+// Foundry v13: html parameter is now HTMLElement, not jQuery
+Hooks.on('renderPlayerList', (_app: unknown, html: HTMLElement) => {
+  if (html.querySelector('#mcp-assistant-btn')) return; // Already added
+
+  const button = document.createElement('button');
+  button.id = 'mcp-assistant-btn';
+  button.type = 'button';
+  button.title = 'Open DM Assistant';
+  button.className = 'mcp-assistant-header-btn';
+  button.innerHTML = '<i class="fa-solid fa-robot"></i> DM Assistant';
+
+  button.addEventListener('click', () => {
+    Logger.log('🖱️ Header button clicked!');
+    foundryMCPBridge.openAssistant();
+  });
+
+  html.prepend(button);
+  Logger.success('Added DM Assistant button to player list header');
+});
+
 Hooks.once('ready', async () => {
   try {
     await foundryMCPBridge.onReady();
-    
-    // Register socket listener for roll state management (after game.user is available)
 
+    // Register socket listener for roll state management (after game.user is available)
     game.socket?.on('module.foundry-mcp-bridge', async (data) => {
-      
-      try {
+      await ErrorHandler.handleAsync('socket:messageHandler', async () => {
         // Handle ChatMessage update requests (GM only)
         if (data.type === 'requestMessageUpdate' && data.buttonId && data.messageId) {
-          
-          // Only GM can update ChatMessages for other users
           if (game.user?.isGM) {
-            try {
-              // Get the data access instance to update the message
-              const queryHandlers = foundryMCPBridge['queryHandlers'] as any;
-              if (queryHandlers && queryHandlers.dataAccess) {
-                await queryHandlers.dataAccess.updateRollButtonMessage(data.buttonId, data.userId, data.rollLabel);
-              }
-            } catch (error) {
-              console.error(`[${MODULE_ID}] GM failed to update message:`, error);
-              // Notify GM about the failure
-              if (game.user?.isGM) {
-                ui.notifications?.error(`Failed to update player roll message: ${error instanceof Error ? error.message : 'Unknown error'}`);
-              }
+            const queryHandlers = foundryMCPBridge['queryHandlers'] as any;
+            if (queryHandlers && queryHandlers.dataAccess) {
+              await queryHandlers.dataAccess.updateRollButtonMessage(data.buttonId, data.userId, data.rollLabel);
             }
-          } else {
           }
           return;
         }
 
         // Handle roll state save requests (GM only) - LEGACY
         if (data.type === 'requestRollStateSave' && data.buttonId && data.rollState) {
-          
-          // Only GM can save to world settings
           if (game.user?.isGM) {
-            try {
-              // Get the data access instance to save the roll state
-              const queryHandlers = foundryMCPBridge['queryHandlers'] as any;
-              if (queryHandlers && queryHandlers.dataAccess) {
-                await queryHandlers.dataAccess.saveRollState(data.buttonId, data.rollState.rolledBy);
-              }
-            } catch (error) {
-              console.error(`[${MODULE_ID}] GM failed to save LEGACY roll state:`, error);
-              // Notify GM about the failure so they can take action
-              if (game.user?.isGM) {
-                ui.notifications?.error(`Failed to save player roll state: ${error instanceof Error ? error.message : 'Unknown error'}`);
-              }
+            const queryHandlers = foundryMCPBridge['queryHandlers'] as any;
+            if (queryHandlers && queryHandlers.dataAccess) {
+              await queryHandlers.dataAccess.saveRollState(data.buttonId, data.rollState.rolledBy);
             }
-          } else {
           }
           return;
         }
 
         // Handle real-time roll state updates - LEGACY (now handled by ChatMessage.update())
         if (data.type === 'rollStateUpdate' && data.buttonId && data.rollState) {
-          // No longer needed - ChatMessage.update() automatically syncs across all clients
         }
-
-        // Note: rollStateSaved confirmations removed - not needed since rollStateUpdate handles UI sync
-      } catch (error) {
-        console.error(`[${MODULE_ID}] Error handling socket message:`, error);
-      }
+      }, { notify: false });
     });
-    
+
   } catch (error) {
     console.error(`[${MODULE_ID}] Ready failed:`, error);
   }
@@ -565,7 +741,7 @@ Hooks.on('closeSettingsConfig', () => {
   try {
     const enabled = foundryMCPBridge.getStatus().enabled;
     const connected = foundryMCPBridge.getStatus().connected;
-    
+
     if (enabled && !connected) {
       // Setting was enabled but not connected, try to start
       foundryMCPBridge.start().catch(error => {
@@ -584,42 +760,42 @@ Hooks.on('closeSettingsConfig', () => {
 
 // Global hook to handle MCP roll button rendering and state management
 // Using renderChatMessageHTML for Foundry v13 compatibility (renderChatMessage is deprecated)
-Hooks.on('renderChatMessageHTML', (message: any, html: HTMLElement) => {
+Hooks.on('renderChatMessageHTML', (message: any, html: unknown) => {
   try {
     // Convert HTMLElement to jQuery for compatibility with existing handler code
-    const $html = $(html);
-    
+    const $html = $(html as HTMLElement);
+
     // Check if this message has MCP roll button flags
     const rollButtons = message.getFlag?.(MODULE_ID, 'rollButtons');
-    
+
     if (rollButtons) {
-      
+
       // Get the data access instance
       const queryHandlers = foundryMCPBridge['queryHandlers'] as any;
       if (queryHandlers && queryHandlers.dataAccess) {
-        
+
         // Check if any buttons in this message are already rolled
         for (const [_buttonId, buttonData] of Object.entries(rollButtons as any)) {
           if (buttonData && typeof buttonData === 'object' && (buttonData as any).rolled) {
             break;
           }
         }
-        
+
         // If message has rolled buttons, the content should already be updated
         // Just attach any necessary handlers for active buttons
         if ($html.find('.mcp-roll-button').length > 0) {
           // Only attach handlers to active (non-rolled) buttons
           queryHandlers.dataAccess.attachRollButtonHandlers($html);
         }
-        
+
       }
     } else if ($html.find('.mcp-roll-button').length > 0) {
       // Legacy message without flags - fall back to old behavior
-      
+
       const queryHandlers = foundryMCPBridge['queryHandlers'] as any;
       if (queryHandlers && queryHandlers.dataAccess) {
         queryHandlers.dataAccess.attachRollButtonHandlers($html);
-        
+
         // Check for legacy roll states
         setTimeout(() => {
           queryHandlers.dataAccess.ensureButtonStatesForMessage($html);
@@ -664,6 +840,9 @@ if (typeof window !== 'undefined') {
     start: () => foundryMCPBridge.start(),
     stop: () => foundryMCPBridge.stop(),
     restart: () => foundryMCPBridge.restart(),
+    // DI Container debugging
+    container: foundryMCPBridge.getContainer(),
+    getContainerDebugInfo: () => foundryMCPBridge.getContainer().getDebugInfo(),
   };
 }
 

@@ -1,5 +1,14 @@
-import { MODULE_ID, CONNECTION_STATES } from './constants.js';
+import { MODULE_ID, CONNECTION_STATES, INTERVALS } from './constants.js';
 import { WebRTCConnection, type WebRTCConfig } from './webrtc-connection.js';
+import { ErrorHandler } from './core/ErrorHandler.js';
+import { PerformanceMonitor } from './utils/PerformanceMonitor.js';
+import type { IQueryHandlers } from './core/interfaces.js';
+import type {
+  SocketMessage,
+  QueryResponse,
+  MapGenerationProgressMessage,
+  JobCompletedMessage
+} from './types/queries.js';
 
 export interface BridgeConfig {
   enabled: boolean;
@@ -24,9 +33,17 @@ export class SocketBridge {
   private maxReconnectAttempts = 5;
   private reconnectTimer: any = null;
   private activeConnectionType: 'websocket' | 'webrtc' | null = null;
+  private queryHandlers: IQueryHandlers | null = null;
+  private errorHandler: ErrorHandler;
 
-  constructor(private config: BridgeConfig) {
+  constructor(private config: BridgeConfig, queryHandlers?: IQueryHandlers, errorHandler?: ErrorHandler) {
     this.maxReconnectAttempts = config.reconnectAttempts;
+    this.queryHandlers = queryHandlers || null;
+    this.errorHandler = errorHandler || new ErrorHandler();
+  }
+
+  setQueryHandlers(queryHandlers: IQueryHandlers): void {
+    this.queryHandlers = queryHandlers;
   }
 
   async connect(): Promise<void> {
@@ -189,7 +206,7 @@ export class SocketBridge {
     };
   }
 
-  private async handleMessage(message: any): Promise<void> {
+  private async handleMessage(message: SocketMessage): Promise<void> {
     try {
       if (message.type === 'mcp-query') {
         await this.handleMCPQuery(message.data, (response) => {
@@ -216,7 +233,7 @@ export class SocketBridge {
     }
   }
 
-  private handleProgressUpdate(data: any): void {
+  private handleProgressUpdate(data: MapGenerationProgressMessage['data']): void {
     try {
       if (!data) {
         // Silently ignore empty progress updates (can happen during initialization)
@@ -256,34 +273,32 @@ export class SocketBridge {
     }
   }
 
-  private async handleMCPQuery(data: any, callback: (response: any) => void): Promise<void> {
-    try {
-      this.log(`Handling MCP query: ${data.method}`);
+  private async handleMCPQuery(data: { method: string; data?: unknown }, callback: (response: QueryResponse) => void): Promise<void> {
+    await PerformanceMonitor.measure(
+      `mcp-query:${data.method}`,
+      async () => {
+        this.log(`Handling MCP query: ${data.method}`);
 
-      // Check if the query handler exists in CONFIG.queries
-      const queryKey = data.method; // Method already includes full path like 'foundry-mcp-bridge.listActors'
-      const handler = CONFIG.queries[queryKey];
+        if (!this.queryHandlers) {
+          throw new Error('Query handlers not initialized');
+        }
 
-      if (!handler || typeof handler !== 'function') {
-        throw new Error(`No handler found for query: ${data.method}`);
-      }
+        const result = await this.queryHandlers.executeQuery(data.method, data.data || {});
 
-      // Execute the query handler
-      const result = await handler(data.data || {});
-      
-      this.log(`Query completed: ${data.method}`);
-      callback({ success: true, data: result });
-
-    } catch (error) {
-      this.log(`Query failed: ${data.method} - ${error instanceof Error ? error.message : 'Unknown error'}`);
-      callback({ 
-        success: false, 
-        error: error instanceof Error ? error.message : 'Unknown error' 
+        this.log(`Query completed: ${data.method}`);
+        callback({ success: true, data: result });
+      },
+      { warn: 1000, error: 5000 }
+    ).catch(error => {
+      this.errorHandler.handle(error, `MCP Query: ${data.method}`, { notify: false });
+      callback({
+        success: false,
+        error: error instanceof Error ? error.message : 'Unknown error'
       });
-    }
+    });
   }
 
-  private async handleJobCompleted(data: any): Promise<void> {
+  private async handleJobCompleted(data: JobCompletedMessage['data']): Promise<void> {
     try {
       console.log(`[foundry-mcp-bridge] Map generation completed, creating scene...`);
       console.log(`[foundry-mcp-bridge] Job completion data:`, data);
@@ -351,7 +366,7 @@ export class SocketBridge {
   }
 
 
-  private async createSceneWalls(scene: any, wallsData: any[]): Promise<void> {
+  private async createSceneWalls(scene: { name: string; id: string }, wallsData: Array<Record<string, unknown>>): Promise<void> {
     if (!wallsData || !Array.isArray(wallsData) || wallsData.length === 0) {
       this.log('No wall data provided');
       return;
@@ -361,12 +376,12 @@ export class SocketBridge {
       this.log(`Creating ${wallsData.length} walls for scene ${scene.name}`);
 
       // Filter out walls with invalid coordinates
-      const validWalls = wallsData.filter((wall: any) => {
+      const validWalls = wallsData.filter((wall: Record<string, unknown>) => {
         if (!wall.c || !Array.isArray(wall.c) || wall.c.length !== 4) {
           this.log(`Invalid wall coordinates: ${JSON.stringify(wall)}`);
           return false;
         }
-        if (!wall.c.every((coord: any) => typeof coord === 'number' && !isNaN(coord))) {
+        if (!wall.c.every((coord: unknown) => typeof coord === 'number' && !isNaN(coord))) {
           this.log(`Invalid coordinate values: ${JSON.stringify(wall.c)}`);
           return false;
         }
@@ -375,7 +390,7 @@ export class SocketBridge {
 
       this.log(`${validWalls.length} valid walls out of ${wallsData.length} total`);
 
-      const wallDocuments = validWalls.map((wall: any) => ({
+      const wallDocuments = validWalls.map((wall: Record<string, unknown>) => ({
         c: wall.c, // Wall coordinates [x1, y1, x2, y2]
         move: wall.movement || 0,
         sense: wall.sight || 0,
@@ -408,7 +423,7 @@ export class SocketBridge {
       const folderName = 'AI Generated Maps';
 
       // Check if folder already exists
-      const existingFolder = (globalThis as any).game.folders.find((f: any) =>
+      const existingFolder = (globalThis as { game: { folders: { find: (predicate: (f: { type: string; name: string; id: string }) => boolean) => { id: string } | undefined } } }).game.folders.find((f: { type: string; name: string; id: string }) =>
         f.type === 'Scene' && f.name === folderName
       );
 
@@ -451,7 +466,7 @@ export class SocketBridge {
       clearTimeout(this.reconnectTimer);
     }
 
-    const delay = Math.min(1000 * Math.pow(2, this.reconnectAttempts), 30000); // Exponential backoff, max 30s
+    const delay = Math.min(INTERVALS.RECONNECT_DELAY * Math.pow(2, this.reconnectAttempts), INTERVALS.RECONNECT_MAX_DELAY);
     this.reconnectAttempts++;
 
     this.log(`Scheduling reconnection attempt ${this.reconnectAttempts} in ${delay}ms`);
@@ -466,7 +481,7 @@ export class SocketBridge {
     }, delay);
   }
 
-  private sendMessage(message: any): void {
+  private sendMessage(message: SocketMessage | Record<string, unknown>): void {
     if (this.connectionState !== CONNECTION_STATES.CONNECTED) {
       this.log(`Cannot send message - not connected`);
       return;
@@ -487,7 +502,7 @@ export class SocketBridge {
     }
   }
 
-  emitToServer(event: string, data?: any): void {
+  emitToServer(event: string, data?: unknown): void {
     this.sendMessage({
       type: event,
       data: data,

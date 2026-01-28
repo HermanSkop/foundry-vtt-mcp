@@ -3,6 +3,7 @@
   "compilerOptions": {
     "outDir": "./dist",
     "rootDir": "./src",
+    "baseUrl": ".",
     "target": "ES2022",
     "module": "ESNext",
     "moduleResolution": "bundler",
@@ -10,9 +11,10 @@
     "esModuleInterop": true,
     "skipLibCheck": true,
     "lib": ["ES2022", "DOM"],
-    "types": ["@league-of-foundry-developers/foundry-vtt-types"],
+    "types": ["@league-of-foundry-developers/foundry-vtt-types", "svelte"],
     "paths": {
-      "@foundry-mcp/shared": ["../../shared/src"]
+      "@foundry-mcp/shared": ["../../shared/src"],
+      "@/*": ["./src/*"]
     }
   },
   "include": ["src/**/*", "types/**/*"],

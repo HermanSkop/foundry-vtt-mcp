@@ -1,135 +1,109 @@
 import { MODULE_ID } from './constants.js';
 import { FoundryDataAccess } from './data-access.js';
 import { ComfyUIManager } from './comfyui-manager.js';
+import { PermissionService } from './services/PermissionService.js';
+import { sanitizeWorldId, sanitizeFilename } from './utils/PathSecurity.js';
+import { QueryRegistry } from './core/QueryRegistry.js';
+import { QUERY_DEFINITIONS } from './core/QueryMetadata.js';
+import { InputSanitizer } from './utils/InputSanitizer.js';
+import { ErrorHandler } from './core/ErrorHandler.js';
+import type { IQueryHandlers, IDataAccessService, IComfyUIManager } from './core/interfaces.js';
+import type { IPermissionService } from './services/interfaces.js';
+import type { IQueryRegistry } from './core/QueryRegistry.js';
+import type {
+  GetCharacterInfoRequest,
+  ListActorsRequest,
+  SearchCompendiumRequest,
+  SwitchSceneRequest,
+  CreateActorFromCompendiumRequest,
+  GetCompendiumDocumentFullRequest,
+  AddActorsToSceneRequest,
+  CreateJournalEntryRequest,
+  SetActorOwnershipRequest,
+  GetActorOwnershipRequest,
+  FindActorRequest,
+  GenerateMapRequest,
+  CheckMapStatusRequest,
+  CancelMapJobRequest,
+  UploadGeneratedMapRequest,
+  CharacterInfo,
+  ActorSummary,
+  CompendiumSearchResult,
+  SceneInfo,
+  WorldInfo,
+  PingResponse,
+  PermissionValidationResult,
+  PlayerInfo,
+  MapGenerationStatus,
+} from './types/queries.js';
 
-export class QueryHandlers {
-  public dataAccess: FoundryDataAccess;
-  private comfyuiManager: ComfyUIManager;
+export class QueryHandlers implements IQueryHandlers {
+  public dataAccess: IDataAccessService;
+  private comfyuiManager: IComfyUIManager;
+  private permissionService: IPermissionService;
+  private registry: IQueryRegistry;
+  private errorHandler: ErrorHandler;
 
-  constructor() {
-    this.dataAccess = new FoundryDataAccess();
-    this.comfyuiManager = new ComfyUIManager();
+  constructor(
+    dataAccess?: IDataAccessService,
+    comfyuiManager?: IComfyUIManager,
+    permissionService?: IPermissionService,
+    registry?: IQueryRegistry,
+    errorHandler?: ErrorHandler
+  ) {
+    this.dataAccess = dataAccess || new FoundryDataAccess();
+    this.comfyuiManager = comfyuiManager || new ComfyUIManager();
+    this.permissionService = permissionService || new PermissionService();
+    this.registry = registry || new QueryRegistry();
+    this.errorHandler = errorHandler || new ErrorHandler();
   }
 
   /**
    * SECURITY: Validate GM access - returns silent failure for non-GM users
+   * Delegates to PermissionService
    */
   private validateGMAccess(): { allowed: boolean; error?: any } {
-    if (!game.user?.isGM) {
-      // Silent failure - no error message for non-GM users
-      return { allowed: false };
-    }
-    return { allowed: true };
+    return this.permissionService.validateGMAccess();
   }
 
   /**
-   * Register all query handlers in CONFIG.queries
+   * Register all query handlers in the QueryRegistry with metadata
    */
   registerHandlers(): void {
-    const modulePrefix = MODULE_ID;
+    for (const def of QUERY_DEFINITIONS) {
+      const handlerMethodName = `handle${this.capitalize(def.method.replace(/-/g, ''))}`;
+      const handler = (this as any)[handlerMethodName];
 
-    // Character/Actor queries
-    CONFIG.queries[`${modulePrefix}.getCharacterInfo`] = this.handleGetCharacterInfo.bind(this);
-    CONFIG.queries[`${modulePrefix}.listActors`] = this.handleListActors.bind(this);
+      if (handler && typeof handler === 'function') {
+        this.registry.register(def.method, handler.bind(this), def.metadata);
+      } else {
+        console.warn(`[${MODULE_ID}] Handler method not found: ${handlerMethodName} for query: ${def.method}`);
+      }
+    }
+  }
 
-    // Compendium queries
-    CONFIG.queries[`${modulePrefix}.searchCompendium`] = this.handleSearchCompendium.bind(this);
-    CONFIG.queries[`${modulePrefix}.listCreaturesByCriteria`] = this.handleListCreaturesByCriteria.bind(this);
-    CONFIG.queries[`${modulePrefix}.getAvailablePacks`] = this.handleGetAvailablePacks.bind(this);
-
-    // Scene queries
-    CONFIG.queries[`${modulePrefix}.getActiveScene`] = this.handleGetActiveScene.bind(this);
-    CONFIG.queries[`${modulePrefix}.list-scenes`] = this.handleListScenes.bind(this);
-    CONFIG.queries[`${modulePrefix}.switch-scene`] = this.handleSwitchScene.bind(this);
-
-    // World queries
-    CONFIG.queries[`${modulePrefix}.getWorldInfo`] = this.handleGetWorldInfo.bind(this);
-
-    // Utility queries
-    CONFIG.queries[`${modulePrefix}.ping`] = this.handlePing.bind(this);
-
-    // Phase 2 & 3: Write operation queries
-    CONFIG.queries[`${modulePrefix}.createActorFromCompendium`] = this.handleCreateActorFromCompendium.bind(this);
-    CONFIG.queries[`${modulePrefix}.getCompendiumDocumentFull`] = this.handleGetCompendiumDocumentFull.bind(this);
-    CONFIG.queries[`${modulePrefix}.addActorsToScene`] = this.handleAddActorsToScene.bind(this);
-    CONFIG.queries[`${modulePrefix}.validateWritePermissions`] = this.handleValidateWritePermissions.bind(this);
-    CONFIG.queries[`${modulePrefix}.createJournalEntry`] = this.handleCreateJournalEntry.bind(this);
-    CONFIG.queries[`${modulePrefix}.listJournals`] = this.handleListJournals.bind(this);
-    CONFIG.queries[`${modulePrefix}.getJournalContent`] = this.handleGetJournalContent.bind(this);
-    CONFIG.queries[`${modulePrefix}.updateJournalContent`] = this.handleUpdateJournalContent.bind(this);
-
-    // Phase 4: Dice roll queries
-    CONFIG.queries[`${modulePrefix}.request-player-rolls`] = this.handleRequestPlayerRolls.bind(this);
-
-    // Enhanced creature index for campaign analysis
-    CONFIG.queries[`${modulePrefix}.getEnhancedCreatureIndex`] = this.handleGetEnhancedCreatureIndex.bind(this);
-    
-    // Campaign management queries
-    CONFIG.queries[`${modulePrefix}.updateCampaignProgress`] = this.handleUpdateCampaignProgress.bind(this);
-
-
-    // Phase 6: Actor ownership management
-    CONFIG.queries[`${modulePrefix}.setActorOwnership`] = this.handleSetActorOwnership.bind(this);
-    CONFIG.queries[`${modulePrefix}.getActorOwnership`] = this.handleGetActorOwnership.bind(this);
-    CONFIG.queries[`${modulePrefix}.getFriendlyNPCs`] = this.handleGetFriendlyNPCs.bind(this);
-    CONFIG.queries[`${modulePrefix}.getPartyCharacters`] = this.handleGetPartyCharacters.bind(this);
-    CONFIG.queries[`${modulePrefix}.getConnectedPlayers`] = this.handleGetConnectedPlayers.bind(this);
-    CONFIG.queries[`${modulePrefix}.findPlayers`] = this.handleFindPlayers.bind(this);
-    CONFIG.queries[`${modulePrefix}.findActor`] = this.handleFindActor.bind(this);
-
-    // Token manipulation queries
-    CONFIG.queries[`${modulePrefix}.moveToken`] = this.handleMoveToken.bind(this);
-    CONFIG.queries[`${modulePrefix}.updateToken`] = this.handleUpdateToken.bind(this);
-    CONFIG.queries[`${modulePrefix}.deleteTokens`] = this.handleDeleteTokens.bind(this);
-    CONFIG.queries[`${modulePrefix}.getTokenDetails`] = this.handleGetTokenDetails.bind(this);
-    CONFIG.queries[`${modulePrefix}.toggleTokenCondition`] = this.handleToggleTokenCondition.bind(this);
-    CONFIG.queries[`${modulePrefix}.getAvailableConditions`] = this.handleGetAvailableConditions.bind(this);
-
-    // Map generation queries (hybrid architecture)
-    CONFIG.queries[`${modulePrefix}.generate-map`] = this.handleGenerateMap.bind(this);
-    CONFIG.queries[`${modulePrefix}.check-map-status`] = this.handleCheckMapStatus.bind(this);
-    CONFIG.queries[`${modulePrefix}.cancel-map-job`] = this.handleCancelMapJob.bind(this);
-    CONFIG.queries[`${modulePrefix}.upload-generated-map`] = this.handleUploadGeneratedMap.bind(this);
-
+  private capitalize(str: string): string {
+    return str.charAt(0).toUpperCase() + str.slice(1);
   }
 
   /**
    * Unregister all query handlers
    */
   unregisterHandlers(): void {
-    const modulePrefix = MODULE_ID;
-    const keysToRemove = Object.keys(CONFIG.queries).filter(key => key.startsWith(modulePrefix));
-    
-    for (const key of keysToRemove) {
-      delete CONFIG.queries[key];
-    }
-
+    this.registry.unregisterAll();
   }
 
   /**
-   * Handle query requests from other parts of the module
+   * Execute a query by name
    */
-  async handleQuery(queryName: string, data: any): Promise<any> {
-    try {
-      const handler = CONFIG.queries[queryName];
-      if (!handler || typeof handler !== 'function') {
-        throw new Error(`Query handler not found: ${queryName}`);
-      }
-
-      return await handler(data);
-    } catch (error) {
-      console.error(`[${MODULE_ID}] Query failed: ${queryName}`, error);
-      return { 
-        error: error instanceof Error ? error.message : 'Unknown error',
-        success: false 
-      };
-    }
+  async executeQuery(method: string, data: unknown): Promise<unknown> {
+    return this.registry.executeQuery(method, data);
   }
 
   /**
    * Handle character information request
    */
-  private async handleGetCharacterInfo(data: { characterName?: string; characterId?: string }): Promise<any> {
+  private async handleGetCharacterInfo(data: GetCharacterInfoRequest): Promise<CharacterInfo> {
     try {
       // SECURITY: Silent GM validation
       const gmCheck = this.validateGMAccess();
@@ -153,7 +127,7 @@ export class QueryHandlers {
   /**
    * Handle list actors request
    */
-  private async handleListActors(data: { type?: string }): Promise<any> {
+  private async handleListActors(data: ListActorsRequest): Promise<ActorSummary[]> {
     try {
       // SECURITY: Silent GM validation
       const gmCheck = this.validateGMAccess();
@@ -179,8 +153,7 @@ export class QueryHandlers {
   /**
    * Handle compendium search request
    */
-  private async handleSearchCompendium(data: { 
-    query: string; 
+  private async handleSearchCompendium(data: SearchCompendiumRequest & {
     packType?: string;
     filters?: {
       challengeRating?: number | { min?: number; max?: number };
@@ -190,9 +163,8 @@ export class QueryHandlers {
       hasLegendaryActions?: boolean;
       spellcaster?: boolean;
     }
-  }): Promise<any> {
-    try {
-      // SECURITY: Silent GM validation
+  }): Promise<CompendiumSearchResult[]> {
+    return this.errorHandler.handleAsync('searchCompendium', async () => {
       const gmCheck = this.validateGMAccess();
       if (!gmCheck.allowed) {
         return { error: 'Access denied', success: false };
@@ -200,20 +172,15 @@ export class QueryHandlers {
 
       this.dataAccess.validateFoundryState();
 
-      // Add better parameter validation
       if (!data || typeof data !== 'object') {
         throw new Error('Invalid data parameter structure');
       }
 
-      if (!data.query || typeof data.query !== 'string') {
-        throw new Error('query parameter is required and must be a string');
-      }
+      const query = InputSanitizer.sanitizeSearchQuery(data.query);
+      const packType = data.packType ? InputSanitizer.sanitizeString(data.packType) : undefined;
 
-
-      return await this.dataAccess.searchCompendium(data.query, data.packType, data.filters);
-    } catch (error) {
-      throw new Error(`Failed to search compendium: ${error instanceof Error ? error.message : 'Unknown error'}`);
-    }
+      return await this.dataAccess.searchCompendium(query, packType, data.filters);
+    }, { notify: false, rethrow: true }) as Promise<CompendiumSearchResult[]>;
   }
 
   /**
@@ -228,7 +195,6 @@ export class QueryHandlers {
     limit?: number;
   }): Promise<any> {
     try {
-      // SECURITY: Silent GM validation
       const gmCheck = this.validateGMAccess();
       if (!gmCheck.allowed) {
         return { error: 'Access denied', success: false };
@@ -236,10 +202,15 @@ export class QueryHandlers {
 
       this.dataAccess.validateFoundryState();
 
+      const sanitizedData = {
+        ...data,
+        limit: data.limit ? InputSanitizer.sanitizeNumericInput(data.limit, 1, 1000, 100) : undefined,
+        creatureType: data.creatureType ? InputSanitizer.sanitizeString(data.creatureType) : undefined,
+        size: data.size ? InputSanitizer.sanitizeString(data.size) : undefined
+      };
 
-      const result = await this.dataAccess.listCreaturesByCriteria(data);
-      
-      // Handle the new format with search summary
+      const result = await this.dataAccess.listCreaturesByCriteria(sanitizedData);
+
       return {
         response: result
       };
@@ -251,7 +222,7 @@ export class QueryHandlers {
   /**
    * Handle get available packs request
    */
-  private async handleGetAvailablePacks(): Promise<any> {
+  private async handleGetAvailablePacks(): Promise<Array<{ id: string; label: string; type: string }>> {
     try {
       // SECURITY: Silent GM validation
       const gmCheck = this.validateGMAccess();
@@ -269,7 +240,7 @@ export class QueryHandlers {
   /**
    * Handle get active scene request
    */
-  private async handleGetActiveScene(): Promise<any> {
+  private async handleGetActiveScene(): Promise<SceneInfo | null> {
     try {
       // SECURITY: Silent GM validation
       const gmCheck = this.validateGMAccess();
@@ -287,7 +258,7 @@ export class QueryHandlers {
   /**
    * Handle get world info request
    */
-  private async handleGetWorldInfo(): Promise<any> {
+  private async handleGetWorldInfo(): Promise<WorldInfo> {
     try {
       // SECURITY: Silent GM validation
       const gmCheck = this.validateGMAccess();
@@ -305,7 +276,7 @@ export class QueryHandlers {
   /**
    * Handle ping request
    */
-  private async handlePing(): Promise<any> {
+  private async handlePing(): Promise<PingResponse> {
     return {
       status: 'ok',
       timestamp: Date.now(),
@@ -320,18 +291,14 @@ export class QueryHandlers {
    * Get list of all registered query methods
    */
   getRegisteredMethods(): string[] {
-    const modulePrefix = MODULE_ID;
-    return Object.keys(CONFIG.queries)
-      .filter(key => key.startsWith(modulePrefix))
-      .map(key => key.replace(`${modulePrefix}.`, ''));
+    return this.registry.getRegisteredMethods();
   }
 
   /**
    * Test if a specific query handler is registered
    */
   isMethodRegistered(method: string): boolean {
-    const queryKey = `${MODULE_ID}.${method}`;
-    return queryKey in CONFIG.queries && typeof CONFIG.queries[queryKey] === 'function';
+    return this.registry.hasHandler(method);
   }
 
   // ===== PHASE 2: WRITE OPERATION HANDLERS =====
@@ -349,7 +316,7 @@ export class QueryHandlers {
       type: 'random' | 'grid' | 'center' | 'coordinates';
       coordinates?: { x: number; y: number }[];
     } | undefined;
-  }): Promise<any> {
+  }): Promise<{ success: boolean; actors: ActorSummary[]; message: string }> {
     try {
       // SECURITY: Silent GM validation
       const gmCheck = this.validateGMAccess();
@@ -381,10 +348,7 @@ export class QueryHandlers {
   /**
    * Handle get compendium document full request
    */
-  private async handleGetCompendiumDocumentFull(data: {
-    packId: string;
-    documentId: string;
-  }): Promise<any> {
+  private async handleGetCompendiumDocumentFull(data: GetCompendiumDocumentFullRequest): Promise<Record<string, unknown>> {
     try {
       // SECURITY: Silent GM validation
       const gmCheck = this.validateGMAccess();
@@ -415,7 +379,7 @@ export class QueryHandlers {
     actorIds: string[];
     placement?: 'random' | 'grid' | 'center';
     hidden?: boolean;
-  }): Promise<any> {
+  }): Promise<{ success: boolean; tokens: Array<{ id: string; name: string }> }> {
     try {
       // SECURITY: Silent GM validation
       const gmCheck = this.validateGMAccess();
@@ -444,7 +408,7 @@ export class QueryHandlers {
    */
   private async handleValidateWritePermissions(data: {
     operation: 'createActor' | 'modifyScene';
-  }): Promise<any> {
+  }): Promise<PermissionValidationResult> {
     try {
       // SECURITY: Silent GM validation
       const gmCheck = this.validateGMAccess();
@@ -467,34 +431,34 @@ export class QueryHandlers {
   /**
    * Handle journal entry creation
    */
-  async handleCreateJournalEntry(data: any): Promise<any> {
-    try {
-      // SECURITY: Silent GM validation
+  async handleCreateJournalEntry(data: CreateJournalEntryRequest): Promise<{ success: boolean; journalId: string; message: string }> {
+    return this.errorHandler.handleAsync('createJournalEntry', async () => {
       const gmCheck = this.validateGMAccess();
       if (!gmCheck.allowed) {
         return { error: 'Access denied', success: false };
       }
 
-      if (!data.name) {
+      const name = InputSanitizer.sanitizeString(data.name);
+      const content = InputSanitizer.sanitizeString(data.content);
+
+      if (!name || name.length === 0) {
         throw new Error('name is required');
       }
-      if (!data.content) {
+      if (!content || content.length === 0) {
         throw new Error('content is required');
       }
 
       return await this.dataAccess.createJournalEntry({
-        name: data.name,
-        content: data.content,
+        name,
+        content,
       });
-    } catch (error) {
-      throw new Error(`Failed to create journal entry: ${error instanceof Error ? error.message : 'Unknown error'}`);
-    }
+    }, { notify: true, rethrow: true, userMessage: 'Failed to create journal entry' }) as Promise<{ success: boolean; journalId: string; message: string }>;
   }
 
   /**
    * Handle list journals request
    */
-  async handleListJournals(): Promise<any> {
+  async handleListJournals(): Promise<Array<{ id: string; name: string; folder?: string; pages: number }>> {
     try {
       // SECURITY: Silent GM validation
       const gmCheck = this.validateGMAccess();
@@ -512,7 +476,7 @@ export class QueryHandlers {
   /**
    * Handle get journal content request
    */
-  async handleGetJournalContent(data: { journalId: string }): Promise<any> {
+  async handleGetJournalContent(data: { journalId: string }): Promise<{ id: string; name: string; content: string; pages: Array<{ id: string; name: string; text: { content: string } }> }> {
     try {
       // SECURITY: Silent GM validation
       const gmCheck = this.validateGMAccess();
@@ -535,9 +499,8 @@ export class QueryHandlers {
   /**
    * Handle update journal content request
    */
-  async handleUpdateJournalContent(data: { journalId: string; content: string }): Promise<any> {
+  async handleUpdateJournalContent(data: { journalId: string; content: string }): Promise<{ success: boolean; message: string }> {
     try {
-      // SECURITY: Silent GM validation
       const gmCheck = this.validateGMAccess();
       if (!gmCheck.allowed) {
         return { error: 'Access denied', success: false };
@@ -545,16 +508,19 @@ export class QueryHandlers {
 
       this.dataAccess.validateFoundryState();
 
-      if (!data.journalId) {
+      const journalId = InputSanitizer.sanitizeString(data.journalId);
+      const content = InputSanitizer.sanitizeString(data.content);
+
+      if (!journalId || journalId.length === 0) {
         throw new Error('journalId is required');
       }
-      if (!data.content) {
+      if (!content || content.length === 0) {
         throw new Error('content is required');
       }
 
       return await this.dataAccess.updateJournalContent({
-        journalId: data.journalId,
-        content: data.content,
+        journalId,
+        content,
       });
     } catch (error) {
       throw new Error(`Failed to update journal content: ${error instanceof Error ? error.message : 'Unknown error'}`);
@@ -571,7 +537,7 @@ export class QueryHandlers {
     isPublic: boolean;
     rollModifier: string;
     flavor: string;
-  }): Promise<any> {
+  }): Promise<{ success: boolean; message: string; buttonId?: string }> {
     try {
       // SECURITY: Silent GM validation
       const gmCheck = this.validateGMAccess();
@@ -594,7 +560,7 @@ export class QueryHandlers {
   /**
    * Handle get enhanced creature index request
    */
-  async handleGetEnhancedCreatureIndex(): Promise<any> {
+  async handleGetEnhancedCreatureIndex(): Promise<Record<string, unknown>> {
     try {
       // SECURITY: Silent GM validation
       const gmCheck = this.validateGMAccess();
@@ -613,7 +579,7 @@ export class QueryHandlers {
   /**
    * Handle campaign progress update request
    */
-  async handleUpdateCampaignProgress(data: { campaignId: string; partId: string; newStatus: string }): Promise<any> {
+  async handleUpdateCampaignProgress(data: { campaignId: string; partId: string; newStatus: string }): Promise<{ success: boolean; message: string }> {
     try {
       // SECURITY: Silent GM validation
       const gmCheck = this.validateGMAccess();
@@ -644,9 +610,8 @@ export class QueryHandlers {
   /**
    * Handle set actor ownership request
    */
-  async handleSetActorOwnership(data: any): Promise<any> {
+  async handleSetActorOwnership(data: SetActorOwnershipRequest): Promise<{ success: boolean; message: string }> {
     try {
-      // SECURITY: Silent GM validation
       const gmCheck = this.validateGMAccess();
       if (!gmCheck.allowed) {
         return { error: 'Access denied', success: false };
@@ -654,11 +619,19 @@ export class QueryHandlers {
 
       this.dataAccess.validateFoundryState();
 
-      if (!data.actorId || !data.userId || data.permission === undefined) {
-        throw new Error('actorId, userId, and permission are required');
+      const actorId = InputSanitizer.sanitizeString(data.actorId);
+      const userId = InputSanitizer.sanitizeString(data.userId);
+      const permission = InputSanitizer.sanitizeNumericInput(data.permission, 0, 3, 0);
+
+      if (!actorId || !userId) {
+        throw new Error('actorId and userId are required');
       }
 
-      return await this.dataAccess.setActorOwnership(data);
+      return await this.dataAccess.setActorOwnership({
+        actorId,
+        userId,
+        permission
+      });
     } catch (error) {
       throw new Error(`Failed to set actor ownership: ${error instanceof Error ? error.message : 'Unknown error'}`);
     }
@@ -667,7 +640,7 @@ export class QueryHandlers {
   /**
    * Handle get actor ownership request
    */
-  async handleGetActorOwnership(data: any): Promise<any> {
+  async handleGetActorOwnership(data: GetActorOwnershipRequest): Promise<Record<string, number>> {
     try {
       // SECURITY: Silent GM validation
       const gmCheck = this.validateGMAccess();
@@ -686,7 +659,7 @@ export class QueryHandlers {
   /**
    * Handle get friendly NPCs request
    */
-  async handleGetFriendlyNPCs(): Promise<any> {
+  async handleGetFriendlyNPCs(): Promise<ActorSummary[]> {
     try {
       // SECURITY: Silent GM validation
       const gmCheck = this.validateGMAccess();
@@ -705,7 +678,7 @@ export class QueryHandlers {
   /**
    * Handle get party characters request
    */
-  async handleGetPartyCharacters(): Promise<any> {
+  async handleGetPartyCharacters(): Promise<ActorSummary[]> {
     try {
       // SECURITY: Silent GM validation
       const gmCheck = this.validateGMAccess();
@@ -724,7 +697,7 @@ export class QueryHandlers {
   /**
    * Handle get connected players request
    */
-  async handleGetConnectedPlayers(): Promise<any> {
+  async handleGetConnectedPlayers(): Promise<PlayerInfo[]> {
     try {
       // SECURITY: Silent GM validation
       const gmCheck = this.validateGMAccess();
@@ -743,7 +716,7 @@ export class QueryHandlers {
   /**
    * Handle find players request
    */
-  async handleFindPlayers(data: any): Promise<any> {
+  async handleFindPlayers(data: { name?: string; id?: string }): Promise<PlayerInfo[]> {
     try {
       // SECURITY: Silent GM validation
       const gmCheck = this.validateGMAccess();
@@ -766,9 +739,8 @@ export class QueryHandlers {
   /**
    * Handle find actor request
    */
-  async handleFindActor(data: any): Promise<any> {
+  async handleFindActor(data: FindActorRequest): Promise<ActorSummary | null> {
     try {
-      // SECURITY: Silent GM validation
       const gmCheck = this.validateGMAccess();
       if (!gmCheck.allowed) {
         return { error: 'Access denied', success: false };
@@ -776,11 +748,13 @@ export class QueryHandlers {
 
       this.dataAccess.validateFoundryState();
 
-      if (!data.identifier) {
+      const identifier = InputSanitizer.sanitizeString(data.identifier);
+
+      if (!identifier || identifier.length === 0) {
         throw new Error('identifier is required');
       }
 
-      return await this.dataAccess.findActor(data);
+      return await this.dataAccess.findActor({ identifier });
     } catch (error) {
       throw new Error(`Failed to find actor: ${error instanceof Error ? error.message : 'Unknown error'}`);
     }
@@ -789,7 +763,7 @@ export class QueryHandlers {
   /**
    * Handle list scenes request
    */
-  private async handleListScenes(data: any): Promise<any> {
+  private async handleListScenes(data: { includeInactive?: boolean }): Promise<SceneInfo[]> {
     try {
       // SECURITY: Silent GM validation
       const gmCheck = this.validateGMAccess();
@@ -807,7 +781,7 @@ export class QueryHandlers {
   /**
    * Handle switch scene request
    */
-  private async handleSwitchScene(data: any): Promise<any> {
+  private async handleSwitchScene(data: SwitchSceneRequest): Promise<{ success: boolean; sceneId: string; sceneName: string }> {
     try {
       // SECURITY: Silent GM validation
       const gmCheck = this.validateGMAccess();
@@ -830,31 +804,34 @@ export class QueryHandlers {
   /**
    * Handle map generation request - uses hybrid architecture
    */
-  private async handleGenerateMap(data: any): Promise<any> {
+  private async handleGenerateMap(data: GenerateMapRequest): Promise<MapGenerationStatus> {
     try {
-      // SECURITY: Silent GM validation
       const gmCheck = this.validateGMAccess();
       if (!gmCheck.allowed) {
         return { error: 'Access denied', success: false };
       }
 
-      if (!data.prompt || typeof data.prompt !== 'string') {
+      const prompt = InputSanitizer.sanitizeString(data.prompt);
+      const sceneName = InputSanitizer.sanitizeString(data.scene_name);
+      const size = data.size ? InputSanitizer.sanitizeString(data.size) : 'medium';
+      const gridSize = data.grid_size ? InputSanitizer.sanitizeNumericInput(data.grid_size, 10, 200, 70) : 70;
+
+      if (!prompt || prompt.length === 0) {
         throw new Error('Prompt is required and must be a string');
       }
 
-      if (!data.scene_name || typeof data.scene_name !== 'string') {
+      if (!sceneName || sceneName.length === 0) {
         throw new Error('Scene name is required and must be a string');
       }
 
-      // Get quality setting from module settings
       const quality = game.settings.get(MODULE_ID, 'mapGenQuality') || 'low';
 
       const params = {
-        prompt: data.prompt.trim(),
-        scene_name: data.scene_name.trim(),
-        size: data.size || 'medium',
-        grid_size: data.grid_size || 70,
-        quality: quality
+        prompt,
+        scene_name: sceneName,
+        size,
+        grid_size: gridSize,
+        quality
       };
 
       // Use ComfyUIManager to communicate with backend via WebSocket
@@ -889,7 +866,7 @@ export class QueryHandlers {
   /**
    * Handle map status check request - uses hybrid architecture
    */
-  private async handleCheckMapStatus(data: any): Promise<any> {
+  private async handleCheckMapStatus(data: CheckMapStatusRequest): Promise<MapGenerationStatus> {
     try {
       // SECURITY: Silent GM validation
       const gmCheck = this.validateGMAccess();
@@ -931,7 +908,7 @@ export class QueryHandlers {
   /**
    * Handle map job cancellation request - uses hybrid architecture
    */
-  private async handleCancelMapJob(data: any): Promise<any> {
+  private async handleCancelMapJob(data: CancelMapJobRequest): Promise<{ success: boolean; message: string }> {
     try {
       // SECURITY: Silent GM validation
       const gmCheck = this.validateGMAccess();
@@ -974,7 +951,7 @@ export class QueryHandlers {
    * Handle upload of generated map image (for remote Foundry instances)
    * Receives base64-encoded image data and saves it to generated-maps folder
    */
-  private async handleUploadGeneratedMap(data: any): Promise<any> {
+  private async handleUploadGeneratedMap(data: UploadGeneratedMapRequest & { imageData?: string; filename?: string }): Promise<{ success: boolean; path?: string; message: string }> {
     console.log(`[${MODULE_ID}] Upload generated map request received`, {
       hasFilename: !!data.filename,
       hasImageData: !!data.imageData,
@@ -1001,7 +978,7 @@ export class QueryHandlers {
 
       console.log(`[${MODULE_ID}] Validating filename...`);
       // Validate filename for security (prevent path traversal)
-      const safeFilename = data.filename.replace(/[^a-zA-Z0-9_\-\.]/g, '_');
+      const safeFilename = sanitizeFilename(data.filename);
       if (!safeFilename.endsWith('.png') && !safeFilename.endsWith('.jpg') && !safeFilename.endsWith('.jpeg')) {
         throw new Error('Only PNG and JPEG images are supported');
       }
@@ -1032,7 +1009,11 @@ export class QueryHandlers {
 
       // Upload to world-specific folder so maps persist even if module is deleted
       // This also keeps maps organized per world
-      const worldId = (game as any).world?.id || 'unknown-world';
+      const rawWorldId = (game as any).world?.id || 'unknown-world';
+
+      // SECURITY: Validate worldId to prevent path traversal attacks
+      const worldId = sanitizeWorldId(rawWorldId);
+
       const uploadPath = `worlds/${worldId}/ai-generated-maps`;
       try {
         // Use the modern Foundry API (v13+) with fallback for older versions
@@ -1081,16 +1062,20 @@ export class QueryHandlers {
   /**
    * Handle move token request
    */
-  private async handleMoveToken(data: any): Promise<any> {
+  private async handleMoveToken(data: { tokenId: string; x: number; y: number; animate?: boolean }): Promise<{ success: boolean }> {
     try {
-      // SECURITY: Silent GM validation
       const gmCheck = this.validateGMAccess();
       if (!gmCheck.allowed) {
         return { error: 'Access denied', success: false };
       }
 
       this.dataAccess.validateFoundryState();
-      return await this.dataAccess.moveToken(data.tokenId, data.x, data.y, data.animate);
+
+      const tokenId = InputSanitizer.sanitizeString(data.tokenId);
+      const x = InputSanitizer.sanitizeNumericInput(data.x, -10000, 10000);
+      const y = InputSanitizer.sanitizeNumericInput(data.y, -10000, 10000);
+
+      return await this.dataAccess.moveToken(tokenId, x, y, data.animate);
     } catch (error) {
       throw new Error(`Failed to move token: ${error instanceof Error ? error.message : 'Unknown error'}`);
     }
@@ -1099,7 +1084,7 @@ export class QueryHandlers {
   /**
    * Handle update token request
    */
-  private async handleUpdateToken(data: any): Promise<any> {
+  private async handleUpdateToken(data: { tokenId: string; updates: Record<string, unknown> }): Promise<{ success: boolean }> {
     try {
       // SECURITY: Silent GM validation
       const gmCheck = this.validateGMAccess();
@@ -1117,7 +1102,7 @@ export class QueryHandlers {
   /**
    * Handle delete tokens request
    */
-  private async handleDeleteTokens(data: any): Promise<any> {
+  private async handleDeleteTokens(data: { tokenIds: string[] }): Promise<{ success: boolean; deletedCount: number }> {
     try {
       // SECURITY: Silent GM validation
       const gmCheck = this.validateGMAccess();
@@ -1135,7 +1120,7 @@ export class QueryHandlers {
   /**
    * Handle get token details request
    */
-  private async handleGetTokenDetails(data: any): Promise<any> {
+  private async handleGetTokenDetails(data: { tokenId: string }): Promise<Record<string, unknown>> {
     try {
       // SECURITY: Silent GM validation
       const gmCheck = this.validateGMAccess();
@@ -1153,7 +1138,7 @@ export class QueryHandlers {
   /**
    * Handle toggle token condition request
    */
-  private async handleToggleTokenCondition(data: any): Promise<any> {
+  private async handleToggleTokenCondition(data: { tokenId: string; conditionId: string; active: boolean }): Promise<{ success: boolean }> {
     try {
       // SECURITY: Silent GM validation
       const gmCheck = this.validateGMAccess();
@@ -1171,7 +1156,7 @@ export class QueryHandlers {
   /**
    * Handle get available conditions request
    */
-  private async handleGetAvailableConditions(_data: any): Promise<any> {
+  private async handleGetAvailableConditions(_data: unknown): Promise<Array<{ id: string; name: string; icon?: string }>> {
     try {
       // SECURITY: Silent GM validation
       const gmCheck = this.validateGMAccess();

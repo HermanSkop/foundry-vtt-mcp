@@ -1,22 +1,28 @@
 {
   "name": "@foundry-mcp/module",
-  "version": "0.6.1",
-  "description": "Foundry VTT module for MCP bridge integration",
+  "version": "0.7.0",
+  "description": "Foundry VTT module for MCP bridge integration with AI assistant features",
   "type": "module",
   "scripts": {
-    "build": "tsc",
-    "dev": "tsc --watch",
-    "typecheck": "tsc --noEmit",
-    "lint": "eslint src --ext .ts",
-    "lint:fix": "eslint src --ext .ts --fix"
+    "build": "vite build",
+    "build:types": "tsc --emitDeclarationOnly",
+    "dev": "vite build --watch --mode development",
+    "serve": "vite --mode development",
+    "typecheck": "svelte-check --tsconfig ./tsconfig.json && tsc --noEmit"
   },
   "dependencies": {
     "socket.io-client": "^4.7.0"
   },
   "devDependencies": {
+    "@sveltejs/vite-plugin-svelte": "^5.0.0",
+    "@tsconfig/svelte": "^5.0.4",
     "@types/node": "^20.0.0",
-    "typescript": "^5.0.0",
-    "@league-of-foundry-developers/foundry-vtt-types": "^9.280.0"
+    "@league-of-foundry-developers/foundry-vtt-types": "^9.280.0",
+    "sass": "^1.96.0",
+    "svelte": "^5.0.0",
+    "svelte-check": "^4.0.0",
+    "typescript": "^5.9.3",
+    "vite": "^6.0.0"
   },
   "files": [
     "dist",

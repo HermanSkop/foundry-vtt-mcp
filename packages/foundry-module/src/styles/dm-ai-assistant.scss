@@ -1,0 +1,249 @@
+/**
+ * DM AI Assistant - Global Styles
+ * Main entry point for all module styles
+ */
+
+@use 'variables' as *;
+@use 'components';
+
+// Dark theme (default) - Applied on .dm-ai-assistant container
+// Note: We also set on :root as fallback, but the scoped selector takes priority
+.dm-ai-assistant {
+  // Backgrounds
+  --daa-bg-primary: #{$dark-bg-primary};
+  --daa-bg-secondary: #{$dark-bg-secondary};
+  --daa-bg-tertiary: #{$dark-bg-tertiary};
+
+  // Text
+  --daa-text-primary: #{$dark-text-primary};
+  --daa-text-secondary: #{$dark-text-secondary};
+  --daa-text-muted: #{$dark-text-muted};
+
+  // Borders
+  --daa-border: #{$dark-border};
+  --daa-border-focus: #{$dark-border-focus};
+
+  // Accent
+  --daa-accent: #{$accent-primary-light};
+  --daa-accent-hover: #{$accent-primary-light-hover};
+
+  // Semantic
+  --daa-success: #{$color-success-light};
+  --daa-warning: #{$color-warning-light};
+  --daa-danger: #{$color-danger-light};
+  --daa-info: #{$color-info-light};
+
+  // Spacing (expose as CSS vars for component use)
+  --daa-spacing-xs: #{$spacing-xs};
+  --daa-spacing-sm: #{$spacing-sm};
+  --daa-spacing-md: #{$spacing-md};
+  --daa-spacing-lg: #{$spacing-lg};
+  --daa-spacing-xl: #{$spacing-xl};
+
+  // Typography
+  --daa-font-primary: #{$font-primary};
+  --daa-font-secondary: #{$font-secondary};
+  --daa-font-mono: #{$font-mono};
+
+  // Radii
+  --daa-radius-sm: #{$radius-sm};
+  --daa-radius-md: #{$radius-md};
+  --daa-radius-lg: #{$radius-lg};
+  --daa-radius-xl: #{$radius-xl};
+
+  // Shadows
+  --daa-shadow-sm: #{$shadow-sm};
+  --daa-shadow-md: #{$shadow-md};
+  --daa-shadow-lg: #{$shadow-lg};
+}
+
+// Light theme (activated by Foundry VTT v13 theme classes)
+// Foundry v13 uses .themed.theme-light on the html element
+html.themed.theme-light .dm-ai-assistant,
+body.theme-light .dm-ai-assistant,
+.theme-light .dm-ai-assistant,
+.dm-ai-assistant.theme-light {
+  // Backgrounds
+  --daa-bg-primary: #{$light-bg-primary};
+  --daa-bg-secondary: #{$light-bg-secondary};
+  --daa-bg-tertiary: #{$light-bg-tertiary};
+
+  // Text
+  --daa-text-primary: #{$light-text-primary};
+  --daa-text-secondary: #{$light-text-secondary};
+  --daa-text-muted: #{$light-text-muted};
+
+  // Borders
+  --daa-border: #{$light-border};
+  --daa-border-focus: #{$light-border-focus};
+
+  // Accent (slightly darker for light backgrounds)
+  --daa-accent: #{$accent-primary};
+  --daa-accent-hover: #{$accent-primary-hover};
+
+  // Semantic
+  --daa-success: #{$color-success};
+  --daa-warning: #{$color-warning};
+  --daa-danger: #{$color-danger};
+  --daa-info: #{$color-info};
+}
+
+// =============================================================================
+// APPLICATION WINDOW OVERRIDES
+// =============================================================================
+.dm-ai-assistant.app-window {
+  .window-content {
+    padding: 0;
+    overflow: auto;
+    background: var(--daa-bg-primary);
+  }
+
+  // Style the window header to match our theme
+  .window-header {
+    background: var(--daa-bg-secondary);
+    border-bottom: 1px solid var(--daa-border);
+
+    .window-title {
+      color: var(--daa-text-primary);
+    }
+
+    .header-button {
+      color: var(--daa-text-secondary);
+
+      &:hover {
+        color: var(--daa-accent);
+      }
+    }
+  }
+}
+
+// =============================================================================
+// SCROLLBAR STYLING
+// =============================================================================
+.dm-ai-assistant {
+
+  // Webkit scrollbars
+  ::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+
+  ::-webkit-scrollbar-track {
+    background: var(--daa-bg-tertiary);
+    border-radius: $radius-full;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background: var(--daa-border);
+    border-radius: $radius-full;
+
+    &:hover {
+      background: var(--daa-text-muted);
+    }
+  }
+
+  // Firefox scrollbars
+  scrollbar-width: thin;
+  scrollbar-color: var(--daa-border) var(--daa-bg-tertiary);
+}
+
+// =============================================================================
+// CONNECTION STATUS DIALOG
+// =============================================================================
+.connection-status-dialog {
+  .connection-error-content {
+    display: flex;
+    gap: 1rem;
+    padding: 0.5rem;
+
+    .error-icon {
+      flex-shrink: 0;
+      display: flex;
+      align-items: flex-start;
+      padding-top: 0.25rem;
+    }
+
+    .error-details {
+      flex: 1;
+
+      p {
+        margin: 0 0 0.75rem 0;
+
+        &:last-child {
+          margin-bottom: 0;
+        }
+      }
+
+      .form-group {
+        display: flex;
+        gap: 0.5rem;
+        margin-bottom: 0.5rem;
+        align-items: baseline;
+
+        label {
+          font-weight: bold;
+          min-width: 80px;
+          flex-shrink: 0;
+        }
+
+        code {
+          background: rgba(0, 0, 0, 0.2);
+          padding: 0.125rem 0.375rem;
+          border-radius: 3px;
+          font-family: monospace;
+          font-size: 0.9em;
+          word-break: break-all;
+        }
+
+        .error-message {
+          color: var(--color-level-error, #dc3545);
+        }
+      }
+
+      .notification {
+        padding: 0.5rem 0.75rem;
+        border-radius: 4px;
+        margin: 0.75rem 0;
+
+        &.warning {
+          background: rgba(240, 173, 78, 0.2);
+          border: 1px solid rgba(240, 173, 78, 0.4);
+          color: var(--color-level-warning, #f0ad4e);
+        }
+      }
+
+      .hint {
+        font-size: 0.9em;
+        color: var(--color-text-dark-secondary, #888);
+        font-style: italic;
+      }
+    }
+  }
+
+  .dialog-buttons {
+    display: flex;
+    gap: 0.5rem;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+
+    button {
+      flex: 0 1 auto;
+    }
+  }
+}
+
+// =============================================================================
+// MCP ASSISTANT HEADER BUTTON (in Player List)
+// =============================================================================
+.mcp-assistant-header-btn {
+  flex: 0 0 auto;
+  margin: 0 5px;
+  line-height: normal;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  
+  i {
+    font-size: 0.9em;
+  }
+}

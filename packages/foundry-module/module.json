@@ -25,7 +25,8 @@
   ],
   "styles": [
     "styles/module.css",
-    "styles/enhanced-creature-index.css"
+    "styles/enhanced-creature-index.css",
+    "dist/dm-ai-assistant.css"
   ],
   "languages": [
     {
@@ -42,8 +43,8 @@
   "library": false,
   "flags": {
     "hotReload": {
-      "extensions": ["css", "hbs", "json"],
-      "paths": ["scripts", "styles", "templates", "lang"]
+      "extensions": ["css", "hbs", "json", "js"],
+      "paths": ["scripts", "styles", "templates", "lang", "dist"]
     }
   }
 }

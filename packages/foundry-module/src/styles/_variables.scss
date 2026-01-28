@@ -1,0 +1,111 @@
+// Design System Variables for DM AI Assistant
+// These are build-time SCSS variables that compile into CSS custom properties
+
+// =============================================================================
+// SPACING SCALE (4px base)
+// =============================================================================
+$spacing-xs: 0.25rem; // 4px
+$spacing-sm: 0.5rem; // 8px
+$spacing-md: 1rem; // 16px
+$spacing-lg: 1.5rem; // 24px
+$spacing-xl: 2rem; // 32px
+$spacing-2xl: 3rem; // 48px
+
+// =============================================================================
+// TYPOGRAPHY
+// =============================================================================
+$font-primary: var(--font-primary, 'Signika', sans-serif);
+$font-secondary: var(--font-secondary, 'Roboto', sans-serif);
+$font-mono: 'Fira Code', 'Consolas', monospace;
+
+$font-size-xs: 0.75rem; // 12px
+$font-size-sm: 0.875rem; // 14px
+$font-size-md: 1rem; // 16px
+$font-size-lg: 1.25rem; // 20px
+$font-size-xl: 1.5rem; // 24px
+$font-size-2xl: 2rem; // 32px
+
+$font-weight-normal: 400;
+$font-weight-medium: 500;
+$font-weight-semibold: 600;
+$font-weight-bold: 700;
+
+$line-height-tight: 1.25;
+$line-height-normal: 1.5;
+$line-height-relaxed: 1.75;
+
+// =============================================================================
+// BORDER RADIUS
+// =============================================================================
+$radius-sm: 4px;
+$radius-md: 6px;
+$radius-lg: 8px;
+$radius-xl: 12px;
+$radius-full: 9999px;
+
+// =============================================================================
+// SHADOWS
+// =============================================================================
+$shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.1);
+$shadow-md: 0 4px 6px rgba(0, 0, 0, 0.15);
+$shadow-lg: 0 10px 15px rgba(0, 0, 0, 0.2);
+$shadow-xl: 0 20px 25px rgba(0, 0, 0, 0.25);
+
+// =============================================================================
+// TRANSITIONS
+// =============================================================================
+$transition-fast: 0.1s ease;
+$transition-normal: 0.15s ease;
+$transition-slow: 0.3s ease;
+
+// =============================================================================
+// Z-INDEX SCALE
+// =============================================================================
+$z-dropdown: 100;
+$z-sticky: 200;
+$z-modal: 300;
+$z-tooltip: 400;
+
+// =============================================================================
+// COLOR PALETTE - Light Theme
+// =============================================================================
+$light-bg-primary: #f8f9fa;
+$light-bg-secondary: #ffffff;
+$light-bg-tertiary: #f1f3f4;
+$light-text-primary: #1f2937;
+$light-text-secondary: #6b7280;
+$light-text-muted: #9ca3af;
+$light-border: #e5e7eb;
+$light-border-focus: #6366f1;
+
+// =============================================================================
+// COLOR PALETTE - Dark Theme (Default)
+// =============================================================================
+$dark-bg-primary: #1a1a2e;
+$dark-bg-secondary: #16213e;
+$dark-bg-tertiary: #0f3460;
+$dark-text-primary: #f3f4f6;
+$dark-text-secondary: #9ca3af;
+$dark-text-muted: #6b7280;
+$dark-border: rgba(255, 255, 255, 0.1);
+$dark-border-focus: #818cf8;
+
+// =============================================================================
+// ACCENT COLORS
+// =============================================================================
+$accent-primary: #6366f1;
+$accent-primary-hover: #4f46e5;
+$accent-primary-light: #818cf8;
+$accent-primary-light-hover: #a5b4fc;
+
+// =============================================================================
+// SEMANTIC COLORS
+// =============================================================================
+$color-success: #10b981;
+$color-success-light: #34d399;
+$color-warning: #f59e0b;
+$color-warning-light: #fbbf24;
+$color-danger: #ef4444;
+$color-danger-light: #f87171;
+$color-info: #3b82f6;
+$color-info-light: #60a5fa;

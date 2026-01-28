@@ -1,7 +1,11 @@
 import { MODULE_ID, DEFAULT_CONFIG } from './constants.js';
 import type { BridgeConfig } from './socket-bridge.js';
+import type { ISettingsService } from './core/interfaces.js';
 
-export class ModuleSettings {
+const ApplicationV2 = foundry?.applications?.api?.ApplicationV2;
+const HandlebarsApplicationMixin = foundry?.applications?.api?.HandlebarsApplicationMixin;
+
+export class ModuleSettings implements ISettingsService {
   private moduleId: string = MODULE_ID;
 
   /**
@@ -11,46 +15,64 @@ export class ModuleSettings {
     // ============================================================================
     // SETTINGS MENU - Detailed Configuration Dialog
     // ============================================================================
-    
+
+    if (!ApplicationV2 || !HandlebarsApplicationMixin) {
+      console.error(`${MODULE_ID} | ApplicationV2 not available - Foundry v13+ required for settings menus`);
+      return;
+    }
+
     // Enhanced Creature Index submenu
     (game.settings as any).registerMenu(this.moduleId, 'enhancedIndexMenu', {
       name: 'Enhanced Creature Index',
       label: 'Configure Enhanced Index',
       hint: 'The Enhanced Creature Index pre-computes creature statistics for instant filtering by Challenge Rating, creature type, and abilities. This enables AI models to quickly find creatures matching specific criteria without loading every compendium entry.',
       icon: 'fas fa-search-plus',
-      type: class extends FormApplication {
-        static get defaultOptions() {
-          return foundry.utils.mergeObject(super.defaultOptions, {
-            title: "Enhanced Creature Index Settings",
-            template: `modules/${MODULE_ID}/templates/enhanced-index-menu.html`,
+      type: class EnhancedIndexSettings extends HandlebarsApplicationMixin(ApplicationV2) {
+        static DEFAULT_OPTIONS = {
+          id: `${MODULE_ID}-enhanced-index-settings`,
+          tag: 'form',
+          window: {
+            title: 'Enhanced Creature Index Settings',
+            resizable: false
+          },
+          position: {
             width: 500,
-            height: 'auto',
-            resizable: false,
+            height: 'auto'
+          },
+          form: {
+            handler: EnhancedIndexSettings.#onSubmitForm,
             closeOnSubmit: false
-          } as any);
-        }
-        
-        getData(): any {
+          },
+          actions: {
+            rebuildIndex: EnhancedIndexSettings.#onRebuildIndex
+          }
+        };
+
+        static PARTS = {
+          form: {
+            template: `modules/${MODULE_ID}/templates/enhanced-index-menu.html`
+          }
+        };
+
+        async _prepareContext(_options: object): Promise<object> {
           return {
             enableEnhancedCreatureIndex: game.settings.get(MODULE_ID, 'enableEnhancedCreatureIndex'),
             autoRebuildIndex: game.settings.get(MODULE_ID, 'autoRebuildIndex')
           };
         }
-        
-        activateListeners(html: JQuery) {
-          super.activateListeners(html);
-          html.find('.rebuild-index-btn').click(() => {
-            const bridge = (globalThis as any).foundryMCPBridge;
-            if (bridge?.dataAccess?.rebuildEnhancedCreatureIndex) {
-              ui.notifications?.info('Rebuilding enhanced creature index...');
-              bridge.dataAccess.rebuildEnhancedCreatureIndex();
-            }
-          });
+
+        static async #onSubmitForm(event: Event, form: HTMLFormElement, formData: FormDataExtended): Promise<void> {
+          event.preventDefault();
+          await game.settings.set(MODULE_ID, 'enableEnhancedCreatureIndex', formData.object.enableEnhancedCreatureIndex);
+          await game.settings.set(MODULE_ID, 'autoRebuildIndex', formData.object.autoRebuildIndex);
         }
-        
-        async _updateObject(_event: Event, formData: any) {
-          await game.settings.set(MODULE_ID, 'enableEnhancedCreatureIndex', formData.enableEnhancedCreatureIndex);
-          await game.settings.set(MODULE_ID, 'autoRebuildIndex', formData.autoRebuildIndex);
+
+        static #onRebuildIndex(_event: PointerEvent, _target: HTMLElement): void {
+          const bridge = (globalThis as any).foundryMCPBridge;
+          if (bridge?.dataAccess?.rebuildEnhancedCreatureIndex) {
+            ui.notifications?.info('Rebuilding enhanced creature index...');
+            bridge.dataAccess.rebuildEnhancedCreatureIndex();
+          }
         }
       },
       restricted: true
@@ -62,105 +84,110 @@ export class ModuleSettings {
       label: 'Configure Map Generation',
       hint: 'Configure your map generation service for AI-powered battlemap creation. Currently supports ComfyUI installations with plans for future cloud services.',
       icon: 'fas fa-cogs',
-      type: class extends FormApplication {
-        static get defaultOptions() {
-          return foundry.utils.mergeObject(super.defaultOptions, {
-            title: "Map Generation Service Settings",
-            template: `modules/${MODULE_ID}/templates/comfyui-settings.html`,
+      type: class MapGenerationSettings extends HandlebarsApplicationMixin(ApplicationV2) {
+        static DEFAULT_OPTIONS = {
+          id: `${MODULE_ID}-map-generation-settings`,
+          tag: 'form',
+          window: {
+            title: 'Map Generation Service Settings',
+            resizable: false
+          },
+          position: {
             width: 500,
-            height: 'auto',
-            resizable: false,
+            height: 'auto'
+          },
+          form: {
+            handler: MapGenerationSettings.#onSubmitForm,
             closeOnSubmit: false
-          } as any);
-        }
+          },
+          actions: {
+            checkStatus: MapGenerationSettings.#onCheckStatus,
+            startService: MapGenerationSettings.#onStartService,
+            stopService: MapGenerationSettings.#onStopService
+          }
+        };
 
-        getData(): any {
+        static PARTS = {
+          form: {
+            template: `modules/${MODULE_ID}/templates/comfyui-settings.html`
+          }
+        };
+
+        async _prepareContext(_options: object): Promise<object> {
           return {
             autoStartService: game.settings.get(MODULE_ID, 'mapGenAutoStart') || true,
             mapGenQuality: game.settings.get(MODULE_ID, 'mapGenQuality') || 'low',
-            connectionStatus: this.getConnectionStatus(),
-            connectionStatusText: this.getConnectionStatusText()
+            connectionStatus: this.#getConnectionStatus(),
+            connectionStatusText: this.#getConnectionStatusText()
           };
         }
 
-        getConnectionStatus(): string {
+        #getConnectionStatus(): string {
           const bridge = (globalThis as any).foundryMCPBridge;
           return bridge?.comfyuiManager ? 'unknown' : 'stopped';
         }
 
-        getConnectionStatusText(): string {
+        #getConnectionStatusText(): string {
           return 'Click "Check Status" to verify service';
         }
 
-        activateListeners(html: JQuery) {
-          super.activateListeners(html);
-
-          // Service control buttons
-          html.find('#check-status-btn').click(async () => {
-            await this.checkServiceStatus();
-          });
-
-          html.find('#start-service-btn').click(async () => {
-            await this.startService();
-          });
-
-          html.find('#stop-service-btn').click(async () => {
-            await this.stopService();
-          });
-        }
-
-        async checkServiceStatus() {
+        static async #onCheckStatus(_event: PointerEvent, target: HTMLElement): Promise<void> {
           const bridge = (globalThis as any).foundryMCPBridge;
           if (bridge?.comfyuiManager) {
             try {
               const status = await bridge.comfyuiManager.checkStatus();
-              this.updateStatusDisplay(status);
+              const form = target.closest('form');
+              if (form) MapGenerationSettings.#updateStatusDisplay(form, status);
             } catch (error) {
               console.error('Status check failed:', error);
-              this.updateStatusDisplay({ status: 'error', message: 'Status check failed' });
+              const form = target.closest('form');
+              if (form) MapGenerationSettings.#updateStatusDisplay(form, { status: 'error', message: 'Status check failed' });
             }
           }
         }
 
-        async startService() {
+        static async #onStartService(_event: PointerEvent, target: HTMLElement): Promise<void> {
           const bridge = (globalThis as any).foundryMCPBridge;
           if (bridge?.comfyuiManager) {
             try {
               const result = await bridge.comfyuiManager.startService();
-              this.updateStatusDisplay(result);
+              const form = target.closest('form');
+              if (form) MapGenerationSettings.#updateStatusDisplay(form, result);
             } catch (error) {
               console.error('Service start failed:', error);
-              this.updateStatusDisplay({ status: 'error', message: 'Service start failed' });
+              const form = target.closest('form');
+              if (form) MapGenerationSettings.#updateStatusDisplay(form, { status: 'error', message: 'Service start failed' });
             }
           }
         }
 
-        async stopService() {
+        static async #onStopService(_event: PointerEvent, target: HTMLElement): Promise<void> {
           const bridge = (globalThis as any).foundryMCPBridge;
           if (bridge?.comfyuiManager) {
             try {
               const result = await bridge.comfyuiManager.stopService();
-              this.updateStatusDisplay(result);
+              const form = target.closest('form');
+              if (form) MapGenerationSettings.#updateStatusDisplay(form, result);
             } catch (error) {
               console.error('Service stop failed:', error);
-              this.updateStatusDisplay({ status: 'error', message: 'Service stop failed' });
+              const form = target.closest('form');
+              if (form) MapGenerationSettings.#updateStatusDisplay(form, { status: 'error', message: 'Service stop failed' });
             }
           }
         }
 
-        updateStatusDisplay(status: any) {
-          const statusElement = this.element.find('#connection-status');
-          const statusText = this.element.find('#status-text');
+        static #updateStatusDisplay(element: HTMLElement, status: { status: string }): void {
+          const statusElement = element.querySelector('#connection-status');
+          const statusText = element.querySelector('#status-text');
 
-          // Remove all status classes
-          statusElement.removeClass('running stopped starting error unknown');
-
-          // Add current status class
-          statusElement.addClass(status.status);
-          statusText.text(this.getStatusText(status.status));
+          if (statusElement && statusText) {
+            statusElement.classList.remove('running', 'stopped', 'starting', 'error', 'unknown');
+            statusElement.classList.add(status.status);
+            statusText.textContent = MapGenerationSettings.#getStatusText(status.status);
+          }
         }
 
-        getStatusText(status: string): string {
+        static #getStatusText(status: string): string {
           const statusMap: { [key: string]: string } = {
             'running': 'Service Running',
             'stopped': 'Service Stopped',
@@ -171,9 +198,10 @@ export class ModuleSettings {
           return statusMap[status] || 'Unknown';
         }
 
-        async _updateObject(_event: Event, formData: any) {
-          await game.settings.set(MODULE_ID, 'mapGenAutoStart', formData.autoStartService);
-          await game.settings.set(MODULE_ID, 'mapGenQuality', formData.mapGenQuality);
+        static async #onSubmitForm(event: Event, form: HTMLFormElement, formData: FormDataExtended): Promise<void> {
+          event.preventDefault();
+          await game.settings.set(MODULE_ID, 'mapGenAutoStart', formData.object.autoStartService);
+          await game.settings.set(MODULE_ID, 'mapGenQuality', formData.object.mapGenQuality);
           ui.notifications?.info('Map generation service settings saved successfully');
         }
       },
@@ -191,7 +219,7 @@ export class ModuleSettings {
       config: true,
       type: Boolean,
       default: true,
-      onChange: this.onEnabledChange.bind(this),
+      onChange: (value: unknown) => this.onEnabledChange(value as boolean),
     });
 
     game.settings.register(this.moduleId, 'connectionType', {
@@ -581,5 +609,14 @@ export class ModuleSettings {
     }
 
     ui.notifications.info('MCP Bridge settings have been reset to defaults');
+  }
+
+  /**
+   * Cleanup method for IDisposable interface
+   * Called when the service is disposed by the DI container
+   */
+  cleanup(): void {
+    // SettingsService doesn't need cleanup (settings are managed by Foundry)
+    // This method exists to satisfy the IDisposable interface
   }
 }

@@ -4,7 +4,7 @@
  * Module constants
  */
 export const MODULE_ID = 'foundry-mcp-bridge';
-export const MODULE_TITLE = 'Foundry MCP Bridge';
+export const MODULE_TITLE = 'Co-dm';
 
 /**
  * Socket event names
